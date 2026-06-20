@@ -94,7 +94,14 @@ export default function HostPage() {
   }, [ranges]);
 
   const subsForActivePosition = useMemo(
-    () => ranges.filter((r) => r.position === activePosition).sort((a, b) => (a.category === 'rfi' ? -1 : 1)),
+    () =>
+      ranges
+        .filter((r) => r.position === activePosition)
+        .sort((a, b) => {
+          if (a.category === 'rfi' && b.category !== 'rfi') return -1;
+          if (a.category !== 'rfi' && b.category === 'rfi') return 1;
+          return a.name.localeCompare(b.name);
+        }),
     [ranges, activePosition]
   );
 
@@ -128,6 +135,7 @@ export default function HostPage() {
 
     const board: LeaderboardEntry[] = [];
     const mistakeCounts: Record<string, number> = {};
+    const updates: PromiseLike<unknown>[] = [];
 
     for (const a of answers) {
       const cmp = compareToTarget(target, a.selected_map || {});
@@ -142,16 +150,20 @@ export default function HostPage() {
       cmp.extra.forEach((h) => (mistakeCounts[h] = (mistakeCounts[h] || 0) + 1));
 
       // Zapisujemy policzony wynik do wiersza odpowiedzi, żeby gracz mógł go odczytać.
-      await supabase
-        .from('answers')
-        .update({
-          percent: cmp.percent,
-          correct_count: cmp.correct.size,
-          missing_count: cmp.missing.size,
-          extra_count: cmp.extra.size,
-        })
-        .eq('id', a.id);
+      // Równolegle (Promise.all na końcu), żeby nie czekać po kolei przy większej grupie.
+      updates.push(
+        supabase
+          .from('answers')
+          .update({
+            percent: cmp.percent,
+            correct_count: cmp.correct.size,
+            missing_count: cmp.missing.size,
+            extra_count: cmp.extra.size,
+          })
+          .eq('id', a.id)
+      );
     }
+    await Promise.all(updates);
 
     const total = answers.length || 1;
     const hm: Record<string, number> = {};
